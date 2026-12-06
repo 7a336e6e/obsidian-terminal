@@ -19,6 +19,8 @@ export interface TerminalThemeDefinition {
 
 export type CwdMode = "vault" | "active-note" | "custom";
 export type CursorStyle = "block" | "underline" | "bar";
+/** Where open terminals are listed: a VS Code-style side list, or tabs in the header. */
+export type TerminalListLocation = "right" | "left" | "tabs";
 
 export interface PluginSettings {
   defaultProfileId: string;
@@ -41,6 +43,8 @@ export interface PluginSettings {
   ideIntegration: boolean;
   contextBridge: boolean;
   compactHeader: boolean;
+  terminalList: TerminalListLocation;
+  terminalListWidth: number; // px, set by dragging the list's edge
   __session?: SavedState;
 }
 
@@ -65,6 +69,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   ideIntegration: false,
   contextBridge: false,
   compactHeader: true,
+  terminalList: "right",
+  terminalListWidth: 180,
 };
 
 export interface TerminalTab {
@@ -76,6 +82,9 @@ export interface TerminalTab {
 
 /** "right" puts the new pane beside the current one, "down" below it. */
 export type SplitDirection = "right" | "down";
+
+/** The edge of a pane a dragged terminal is dropped on: it lands on that side of the pane. */
+export type DropSide = "left" | "right" | "top" | "bottom";
 
 /**
  * The panes of one tab: a single terminal, or a split whose children sit side by side ("row") or stacked

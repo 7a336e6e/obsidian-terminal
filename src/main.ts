@@ -50,6 +50,9 @@ export default class ObsidianTerminalPlugin extends Plugin {
         () => this.getInjectedTerminalEnv()
       );
       view.onRequestClosePanel = () => this.toggleView();
+      view.onPersistSettings = () => void this.saveData(this.settings);
+      // Wired here so a view Obsidian restores at startup updates the status bar too
+      view.onTabCountChanged = (n) => this.updateStatusBar(n);
       return view;
     });
 
@@ -191,11 +194,12 @@ export default class ObsidianTerminalPlugin extends Plugin {
   }
 
   async onunload(): Promise<void> {
-    // Persist session before unloading
+    // Persist the session of a view that is still open. Obsidian may already have closed it, in which case it
+    // saved the session itself (TerminalView.onClose).
     const view = this.getTerminalView();
     if (view && this.settings.restoreTabs) {
       view.serializeSession();
-      await this.saveSettings();
+      await this.saveData(this.settings);
     }
     await this.ideServer?.stop();
     this.contextBridge?.stop();
@@ -220,12 +224,6 @@ export default class ObsidianTerminalPlugin extends Plugin {
       active: true,
     });
     this.app.workspace.revealLeaf(leaf);
-
-    // Wire up status bar count once the view is open
-    const view = this.getTerminalView();
-    if (view) {
-      view.onTabCountChanged = (n) => this.updateStatusBar(n);
-    }
   }
 
   private async toggleView(): Promise<void> {
@@ -337,9 +335,9 @@ export default class ObsidianTerminalPlugin extends Plugin {
   }
 
   private getTerminalView(): TerminalView | null {
-    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_TERMINAL);
-    if (leaves.length === 0) return null;
-    return leaves[0].view as TerminalView;
+    const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_TERMINAL)[0]?.view;
+    // While the plugin unloads, the leaf may hold a placeholder instead of the terminal view
+    return view instanceof TerminalView ? view : null;
   }
 
   private getVaultBasePath(): string {

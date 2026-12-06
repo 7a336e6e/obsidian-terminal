@@ -26,7 +26,7 @@ There is **no automated test suite** — verification is manual inside Obsidian.
 ```
 src/
 ├── main.ts              — Plugin entry point: lifecycle, commands, event listeners
-├── TerminalView.ts      — Obsidian ItemView: header/tab bar, split-pane layout, search overlay, context menus
+├── TerminalView.ts      — Obsidian ItemView: header, side list or header tabs, split-pane layout, drag and drop, search overlay, context menus
 ├── TerminalManager.ts   — Owns TerminalInstance objects and the tabs (groups of split panes); handles persistence
 ├── TerminalInstance.ts  — xterm.js ↔ PtyBackend bridge; one per pane
 ├── PtyBackend.ts        — Interface + POSIX Python PTY implementation (Windows seam)
@@ -47,12 +47,14 @@ src/
 
 - **`terminal.open()` is once-only.** xterm.js may only call `open()` once per `Terminal` instance. Tab-switching works by moving the DOM element (`reattach()`), never by re-opening.
 - **Tabs are groups of panes.** Each tab (`TerminalGroup`) holds a `LayoutNode` tree: a pane, or a row/column split with `sizes` that add up to 1. `TerminalManager.tabs` stays a flat list of every instance (for persistence and counts); `groups` is what the tab bar shows. In the view, each instance's container moves between pane cells and a hidden parking element and is never re-created. `syncLayout()` only rebuilds the pane DOM when the active tab or the shape of its layout changes, so focus changes and title updates don't move terminals around.
+- **Header and list update in place.** `renderChrome()` rebuilds the header and side list only when terminals are added, closed or moved (`onTabsChanged`). Title changes (`onTitleChanged`) and focus changes (`updateActiveState()`) patch the existing DOM: Claude Code retitles its terminal many times a second, and a rebuild reset the header tabs' scroll position and would cut a drag short. `renderChrome()` defers itself while a drag or an inline rename is in progress.
+- **Drag and drop uses HTML5 DnD with a private MIME type** (`application/x-obsidian-terminal`), so the editor ignores a dragged terminal. Drag state lives in `TerminalView.drag`; drop targets are the panes (nearest edge → `movePane` / `moveGroupBeside`) and the list or header tabs (→ `movePaneToTab` / `moveGroup`). Layout mutations in `TerminalManager` go through `insertBeside` / `takePane` and are tidied by `normalize()` (merges same-direction nested splits, collapses single-child splits).
 - **Resize is in-band.** The terminal sends `ESC P r e s z <rows>;<cols> ESC \` through stdin; the Python helper intercepts it before forwarding to the shell, then calls `ioctl(TIOCSWINSZ)` + `SIGWINCH`. See `PtyBackend.ts` for the constants.
 - **`fit()` is called before the process exists** on the first `requestAnimationFrame`. `sendResize` no-ops safely when the process is null — do not reorder `fit` and `spawnShell` to "fix" this, it is correct.
 - **`injectXtermCss()` is module-scoped.** The `cssInjected` flag lives at module level; the function is idempotent across multiple TerminalInstance creations within one page load.
 - **`vault.adapter.basePath` is not in Obsidian's public types.** `getVaultBasePath()` in `main.ts` uses `FileSystemAdapter` with a narrow `@ts-expect-error` — keep it isolated there.
 - **`cdActive` sends `\x15` (Ctrl-U) before the `cd` command** to clear whatever the user is currently typing. This is intentional — do not remove it.
-- **Session persistence** stores only tab metadata (title, profileId, cwd) not scrollback. Shell processes are always fresh on restore.
+- **Session persistence** stores only tab metadata (title, profileId, cwd) not scrollback. Shell processes are always fresh on restore. The view saves the session in `onClose()`: when the plugin is reloaded or updated, Obsidian closes the view *before* the plugin's `onunload` runs, and `serializeSession()` is a no-op for a view with no terminals so it can't overwrite the saved session.
 - **Editor integration is opt-in and off by default** (`ideIntegration`, `contextBridge` settings). The IDE server (`src/ide/IdeServer.ts`) binds **127.0.0.1 only**, requires the `x-claude-code-ide-authorization` token written into `~/.claude/ide/<port>.lock`, and deletes that lock file on stop/unload. It speaks the Claude Code WS-transport MCP protocol — do not "fix" it to plain HTTP/SSE.
 - **Integration env is injected at spawn, per-terminal.** `getInjectedTerminalEnv()` in `main.ts` is threaded down through `TerminalView → TerminalManager → TerminalInstance` and merged in `spawnShell()`. Toggling the feature only affects terminals opened *after* the change — existing shells keep their spawn-time env (same as VS Code). `ContextProvider` is the only place that touches Obsidian editor APIs; both `IdeServer` and `ContextBridge` subscribe to it.
 

@@ -6,6 +6,7 @@ import {
   SavedState,
   LayoutNode,
   SplitDirection,
+  DropSide,
 } from "./types";
 import { getProfile } from "./ShellProfile";
 import { getTheme } from "./ThemeManager";
@@ -28,19 +29,23 @@ export function paneIds(node: LayoutNode): string[] {
   return node.type === "pane" ? [node.id] : node.children.flatMap(paneIds);
 }
 
-/** Split pane `targetId`, putting pane `newId` after it along `axis`. Returns the (possibly new) root. */
-function splitNode(
+/**
+ * Put `added` (a pane, or a whole layout) beside pane `targetId`, before or after it along `axis`; the two
+ * share the target's space. Returns the (possibly new) root.
+ */
+function insertBeside(
   node: LayoutNode,
   targetId: string,
-  newId: string,
-  axis: "row" | "column"
+  added: LayoutNode,
+  axis: "row" | "column",
+  before: boolean
 ): LayoutNode {
   if (node.type === "pane") {
     if (node.id !== targetId) return node;
     return {
       type: "split",
       axis,
-      children: [node, { type: "pane", id: newId }],
+      children: before ? [added, node] : [node, added],
       sizes: [0.5, 0.5],
     };
   }
@@ -48,11 +53,39 @@ function splitNode(
   if (idx >= 0 && node.axis === axis) {
     // Same direction as this split: the new pane shares the target's space instead of nesting
     const half = node.sizes[idx] / 2;
-    node.children.splice(idx + 1, 0, { type: "pane", id: newId });
+    node.children.splice(before ? idx : idx + 1, 0, added);
     node.sizes.splice(idx, 1, half, half);
     return node;
   }
-  node.children = node.children.map((c) => splitNode(c, targetId, newId, axis));
+  node.children = node.children.map((c) => insertBeside(c, targetId, added, axis, before));
+  return node;
+}
+
+/**
+ * Tidy a layout after panes moved: a split inside a split of the same direction is merged into its
+ * parent (keeping every pane's share), and a split with one child becomes that child.
+ */
+function normalize(node: LayoutNode): LayoutNode {
+  if (node.type === "pane") return node;
+  const children: LayoutNode[] = [];
+  const sizes: number[] = [];
+  node.children.forEach((c, i) => {
+    const child = normalize(c);
+    const share = node.sizes[i] ?? 1 / node.children.length;
+    if (child.type === "split" && child.axis === node.axis) {
+      child.children.forEach((grandchild, j) => {
+        children.push(grandchild);
+        sizes.push(share * child.sizes[j]);
+      });
+    } else {
+      children.push(child);
+      sizes.push(share);
+    }
+  });
+  if (children.length === 1) return children[0];
+  const total = sizes.reduce((a, b) => a + b, 0);
+  node.children = children;
+  node.sizes = sizes.map((s) => s / total);
   return node;
 }
 
@@ -117,7 +150,10 @@ export class TerminalManager {
   private groupList: TerminalGroup[] = []; // tab order, changed by drag-reorder
   private _activeId: string | null = null; // the focused pane
 
+  /** Tabs or panes were added, removed or moved. */
   onTabsChanged: (() => void) | null = null;
+  /** A terminal's title changed (shells and programs like Claude Code retitle often). */
+  onTitleChanged: ((id: string) => void) | null = null;
   onActiveChanged: ((id: string | null) => void) | null = null;
   /** Panes were added to or removed from a tab. */
   onLayoutChanged: (() => void) | null = null;
@@ -199,7 +235,8 @@ export class TerminalManager {
     if (!targetId || !target || !group) return null;
 
     const id = this.spawnInstance(target.profileId, target.cwd);
-    group.root = splitNode(group.root, targetId, id, direction === "right" ? "row" : "column");
+    const axis = direction === "right" ? "row" : "column";
+    group.root = normalize(insertBeside(group.root, targetId, { type: "pane", id }, axis, false));
     group.activePaneId = id;
     this._activeId = id;
 
@@ -217,21 +254,7 @@ export class TerminalManager {
     const group = this.groupOf(id);
     instance.dispose();
     this.instances.delete(id);
-
-    if (group) {
-      const before = paneIds(group.root);
-      const root = removeNode(group.root, id);
-      if (root) {
-        group.root = root;
-        if (group.activePaneId === id) {
-          // Focus the pane before the closed one, like VS Code
-          const after = paneIds(root);
-          group.activePaneId = after[Math.max(0, before.indexOf(id) - 1)] ?? after[0];
-        }
-      } else {
-        this.groupList = this.groupList.filter((g) => g !== group);
-      }
-    }
+    this.takePane(id);
 
     if (this._activeId === id) {
       const sameTab = group && this.groupList.includes(group) ? group.activePaneId : null;
@@ -290,15 +313,58 @@ export class TerminalManager {
     this.setActive(ids[(idx + direction + ids.length) % ids.length]);
   }
 
-  /** Move a tab to a new position (drag-reorder). Ids are tab (group) ids. */
-  reorderTab(fromId: string, toId: string): void {
-    if (fromId === toId) return;
-    const fromIdx = this.groupList.findIndex((g) => g.id === fromId);
-    const toIdx = this.groupList.findIndex((g) => g.id === toId);
-    if (fromIdx === -1 || toIdx === -1) return;
-    const [moved] = this.groupList.splice(fromIdx, 1);
-    this.groupList.splice(toIdx, 0, moved);
+  /** Move a tab before tab `beforeGroupId`, or to the end when that is null (drag-reorder). */
+  moveGroup(groupId: string, beforeGroupId: string | null): void {
+    if (groupId === beforeGroupId) return;
+    const group = this.groupList.find((g) => g.id === groupId);
+    if (!group) return;
+    this.groupList = this.groupList.filter((g) => g !== group);
+    this.insertGroup(group, beforeGroupId);
     this.onTabsChanged?.();
+  }
+
+  /**
+   * Give a pane a tab of its own, placed before tab `beforeGroupId` (null: at the end). A pane that is
+   * already alone in its tab just moves with it.
+   */
+  movePaneToTab(id: string, beforeGroupId: string | null): void {
+    const group = this.groupOf(id);
+    if (!group) return;
+    if (group.root.type === "pane") {
+      this.moveGroup(group.id, beforeGroupId);
+      return;
+    }
+    this.takePane(id);
+    this.insertGroup({ id: nextId("group"), root: { type: "pane", id }, activePaneId: id }, beforeGroupId);
+    this._activeId = id;
+
+    this.onLayoutChanged?.();
+    this.onTabsChanged?.();
+    this.onActiveChanged?.(id);
+  }
+
+  /** Move a pane out of its split into a tab of its own, right after the tab it was in (VS Code's "Unsplit"). */
+  unsplit(id: string): void {
+    const group = this.groupOf(id);
+    if (!group || group.root.type === "pane") return;
+    const next = this.groupList[this.groupList.indexOf(group) + 1];
+    this.movePaneToTab(id, next?.id ?? null);
+  }
+
+  /** Move a pane to one side of another pane, which may be in another tab (drag and drop). */
+  movePane(id: string, targetId: string, side: DropSide): void {
+    if (id === targetId || !this.instances.has(id) || !this.groupOf(targetId)) return;
+    this.takePane(id);
+    this.placeBeside(targetId, { type: "pane", id }, side, id);
+  }
+
+  /** Move every pane of a tab to one side of a pane in another tab (dragging a header tab onto a pane). */
+  moveGroupBeside(groupId: string, targetId: string, side: DropSide): void {
+    const group = this.groupList.find((g) => g.id === groupId);
+    const target = this.groupOf(targetId);
+    if (!group || !target || group === target) return;
+    this.groupList = this.groupList.filter((g) => g !== group);
+    this.placeBeside(targetId, group.root, side, group.activePaneId);
   }
 
   applyTheme(theme: ITheme): void {
@@ -384,6 +450,47 @@ export class TerminalManager {
     this._activeId = null;
   }
 
+  private insertGroup(group: TerminalGroup, beforeGroupId: string | null): void {
+    const idx = beforeGroupId ? this.groupList.findIndex((g) => g.id === beforeGroupId) : -1;
+    if (idx === -1) this.groupList.push(group);
+    else this.groupList.splice(idx, 0, group);
+  }
+
+  /**
+   * Take a pane out of its tab's layout without ending its terminal. A tab left empty disappears; otherwise
+   * the tab's focus moves to the pane before it, like VS Code.
+   */
+  private takePane(id: string): void {
+    const group = this.groupOf(id);
+    if (!group) return;
+    const before = paneIds(group.root);
+    const root = removeNode(group.root, id);
+    if (!root) {
+      this.groupList = this.groupList.filter((g) => g !== group);
+      return;
+    }
+    group.root = normalize(root);
+    if (group.activePaneId === id) {
+      const after = paneIds(group.root);
+      group.activePaneId = after[Math.max(0, before.indexOf(id) - 1)] ?? after[0];
+    }
+  }
+
+  /** Insert `node` on `side` of pane `targetId` and focus `focusId`. */
+  private placeBeside(targetId: string, node: LayoutNode, side: DropSide, focusId: string): void {
+    const group = this.groupOf(targetId);
+    if (!group) return;
+    const axis = side === "left" || side === "right" ? "row" : "column";
+    const before = side === "left" || side === "top";
+    group.root = normalize(insertBeside(group.root, targetId, node, axis, before));
+    group.activePaneId = focusId;
+    this._activeId = focusId;
+
+    this.onLayoutChanged?.();
+    this.onTabsChanged?.();
+    this.onActiveChanged?.(focusId);
+  }
+
   /** Create a terminal instance without placing it in a tab. */
   private spawnInstance(profileId?: string, cwd?: string): string {
     const profile = getProfile(
@@ -408,7 +515,7 @@ export class TerminalManager {
     );
 
     instance.onTitleChange = () => {
-      this.onTabsChanged?.();
+      this.onTitleChanged?.(id);
     };
 
     instance.onExit = () => {

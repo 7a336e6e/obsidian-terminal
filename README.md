@@ -10,7 +10,8 @@ Built with [xterm.js](https://xtermjs.org/) and a lightweight Python PTY bridge.
 ## Features
 
 - **Bottom panel terminal** — opens as a horizontal split at the bottom of your workspace
-- **Multiple tabs** — create, rename, close, and cycle through terminal tabs
+- **Multiple terminals** — a VS Code-style list of every open terminal beside the panel (or tabs in the header); create, rename, close, and cycle through them
+- **Split panes and drag and drop** — split terminals side by side or stacked; drag a terminal onto another to split, or back to the list to unsplit
 - **Shell profiles** — built-in zsh and bash profiles, plus custom profile support
 - **Theme sync** — "Obsidian Sync" theme reads your vault's CSS variables so the terminal matches your active theme (light or dark)
 - **Built-in themes** — Dark, Light, Monokai, and Dracula
@@ -92,15 +93,33 @@ npm run build && \
 | `Focus next terminal pane` | Move focus to the next pane in the current tab |
 | `Focus previous terminal pane` | Move focus to the previous pane in the current tab |
 
-### Tab management
+### Terminal list
 
-The panel has a single VS Code-style header: the **Terminal** title, your terminal tabs, and actions on the right.
+Like VS Code, the panel has a single header (the **Terminal** title and actions on the right) and lists your
+terminals on the right-hand side. The list appears once there are two terminals; with just one, its name is shown in
+the header instead.
 
-- Click **+** to create a new terminal tab; click **⌄** (or right-click **+**) to choose a shell profile
+- Click a terminal in the list to show it; the panes of a split tab are joined by a line
+- **Double-click** a terminal to rename it in place (**Enter** keeps the name, **Esc** cancels)
+- Hover a terminal for **split** and **kill** buttons; **right-click** for rename, split, unsplit and kill
+- Drag the list's edge to make it wider or narrower; double-click the edge to reset it
+- Click **+** to create a new terminal; click **⌄** (or right-click **+**) to choose a shell profile
 - Click the **trash** icon to kill the focused terminal
 - Click **⋯** to rename, clear or search the focused terminal, close the other tabs, or close the panel
-- **Right-click a tab** to rename, split, close, or close other tabs
-- Click the **×** on a tab to close it, with every pane in it
+
+Prefer tabs? Set **Settings → Terminal → Appearance → Terminal list** to **Tabs in the header** (or move the list to
+the left). The header tabs scroll sideways with the mouse wheel or trackpad once they no longer fit, and the active
+tab is always scrolled into view. **Right-click a tab** to rename, split, close, or close other tabs, and click its
+**×** to close it with every pane in it.
+
+### Drag and drop
+
+- Drag a terminal from the list **onto a pane**: a shaded half shows where it will land, and dropping there splits
+  that pane (left, right, above or below, whichever edge is nearest)
+- Drag a terminal **onto the list** to move it; a terminal dragged out of a split gets a tab of its own
+  (**Unsplit** in the right-click menu does the same)
+- Hold a dragged terminal over another tab in the list for a moment to show that tab's panes, then drop it beside one
+- With tabs in the header, drag a tab to reorder it, or onto a pane to move all of its panes there
 
 ### Split panes
 
@@ -109,6 +128,7 @@ one side down). A new pane starts with the same shell profile and working direct
 A tab's label lists its panes' titles.
 
 - Click the **split right** or **split down** icon in the header, or right-click inside a terminal
+- Drag a terminal from the list onto a pane to split it (see **Drag and drop**)
 - Click a pane to focus it; the focused pane has a thin accent outline
 - Drag the line between panes to resize them; double-click it to make them equal
 - The trash icon (or **Close pane** in the right-click menu) closes just the focused pane
@@ -164,6 +184,7 @@ Open **Settings → Terminal** to configure:
 - **Cursor style** — block, underline, or bar
 - **Cursor blink** — on/off
 - **Scrollback** — 100–100,000 lines (default: 5,000)
+- **Terminal list** — side list on the right (default) or left, or tabs in the header
 - **Compact header** — one header row; hides Obsidian's tab and navigation bar above the terminal (default: on)
 
 ### Custom Shell Profiles
@@ -178,8 +199,8 @@ Add custom profiles with a name, shell path, arguments, and environment variable
 ```
 src/
 ├── main.ts              # Plugin entry point — lifecycle, commands, event listeners
-├── TerminalView.ts      # Obsidian ItemView — tab bar UI, split-pane layout, container management
-├── TerminalManager.ts   # Manages multiple TerminalInstance objects
+├── TerminalView.ts      # Obsidian ItemView — header, terminal list, split-pane layout, drag and drop
+├── TerminalManager.ts   # Manages TerminalInstance objects, tabs and their split layouts
 ├── TerminalInstance.ts   # xterm.js ↔ Python PTY bridge
 ├── ThemeManager.ts      # Theme definitions + Obsidian CSS variable sync
 ├── ShellProfile.ts      # Built-in and custom shell profile definitions

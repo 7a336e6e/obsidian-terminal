@@ -4,7 +4,7 @@ import {
   Setting,
 } from "obsidian";
 import type ObsidianTerminalPlugin from "./main";
-import { PluginSettings, CwdMode } from "./types";
+import { PluginSettings, CwdMode, TerminalListLocation } from "./types";
 import { BUILTIN_PROFILES, getAllProfiles } from "./ShellProfile";
 import { getAllThemes } from "./ThemeManager";
 import { EditProfileModal } from "./modals";
@@ -168,6 +168,22 @@ export class TerminalSettingTab extends PluginSettingTab {
             }
           })
       );
+
+    new Setting(containerEl)
+      .setName("Terminal list")
+      .setDesc(
+        "Where open terminals are listed. The side list works like VS Code's: it appears once there are two terminals, and you can drag a terminal from it onto a pane to split, or back onto the list to give it a tab of its own."
+      )
+      .addDropdown((dd) => {
+        dd.addOption("right", "Side list on the right");
+        dd.addOption("left", "Side list on the left");
+        dd.addOption("tabs", "Tabs in the header");
+        dd.setValue(this.plugin.settings.terminalList);
+        dd.onChange(async (val: string) => {
+          this.plugin.settings.terminalList = val as TerminalListLocation;
+          await this.plugin.saveSettings();
+        });
+      });
 
     new Setting(containerEl)
       .setName("Compact header")
